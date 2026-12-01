@@ -1,7 +1,8 @@
 import pg from 'pg';
 
 const LM_STUDIO_BASE_URL = process.env.LM_STUDIO_BASE_URL || 'http://localhost:1234/v1';
-const LM_STUDIO_MODEL   = process.env.LM_STUDIO_MODEL   || 'google/gemma-4-e2b';
+const LM_STUDIO_MODEL   = process.env.LM_STUDIO_MODEL   || 'google/gemma-4-12b-qat';
+const LM_STUDIO_API_KEY = process.env.LM_STUDIO_API_KEY || 'lm-studio';
 
 export const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
@@ -63,11 +64,12 @@ export async function coachWord(word) {
 
   const response = await fetch(`${LM_STUDIO_BASE_URL}/chat/completions`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer lm-studio' },
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${LM_STUDIO_API_KEY}` },
     body: JSON.stringify({
       model: LM_STUDIO_MODEL,
-      max_tokens: 300,
-      response_format: { type: 'json_object' },
+      // Each word is cached forever, so let the model think: with reasoning off it misses most homophones.
+      max_tokens: 2000,
+      temperature: 0.2,
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
         { role: 'user', content: word },
@@ -77,7 +79,8 @@ export async function coachWord(word) {
 
   if (!response.ok) throw new Error(`LM Studio ${response.status}: ${await response.text()}`);
   const json = await response.json();
-  const data = JSON.parse(json.choices[0].message.content);
+  const raw = json.choices[0].message.content || '';
+  const data = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
   memCache.set(word, data);
   await dbInsert(word, data);
   return { ...data, source: 'api' };
